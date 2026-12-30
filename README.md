@@ -1,43 +1,65 @@
 # Oyy — Urdu Windows Desktop Assistant
 
-Oyy is a small floating Windows desktop assistant. It is designed to start with Windows, listen for its wake word, and respond to supported Urdu/Roman Urdu/English commands.
+Oyy is a small floating Windows 11 desktop companion. Say **"Oyy"** / **"اوئے"**, then speak a request.
 
-## What it currently does
+## Current capabilities
 
-- Shows a small always-on-top Oyy character window that can be dragged around the desktop.
-- Starts automatically at Windows sign-in by creating an Oyy launcher in the current user's Startup folder.
-- Listens continuously while active; say **"Oyy"** / **"اوئے"** to activate a command.
-- Understands supported requests to open common apps, installed apps listed by Windows, existing file/folder paths, and a few websites.
-- Uses a pause button to stop microphone listening temporarily.
-- Does not include a file-delete, uninstall, format, or overwrite command.
-- Does not execute arbitrary terminal commands from speech.
+- Small, draggable, always-on-top human avatar with listening/thinking/speaking indicators.
+- Starts with the current Windows user after sign-in.
+- Speech recognition through Google's online speech-recognition service (microphone audio is sent to Google for transcription).
+- Urdu text-to-speech using an installed Windows voice when available.
+- Opens supported apps (Chrome, Edge, Notepad, Calculator, Paint, File Explorer, Settings, Control Panel, Task Manager, Word, Excel, VS Code).
+- Opens common websites, Google search results, and existing file/folder paths when a full path is spoken.
+- Uses a local Ollama model for general conversation when the model is installed and running.
+- Does not expose shell/terminal execution to the AI model and has no Oyy delete, uninstall, format, or overwrite tool.
 
-## Setup
+## Local AI setup (recommended)
+
+Oyy uses **Ollama** with **qwen2.5:3b** for local conversation.
+
+1. Install Ollama for Windows from https://ollama.com/download/windows
+2. Open Command Prompt or PowerShell and run:
+   ```powershell
+   ollama pull qwen2.5:3b
+   ```
+3. Keep Ollama running. Its local API is normally available at `http://127.0.0.1:11434`.
+4. Run Oyy using `run.bat`.
+
+The model download needs internet. Once downloaded, general conversation can run locally. With 8 GB RAM, close memory-heavy applications if the model is slow. The 3B model may still be limited in Urdu quality and reasoning.
+
+## Install Oyy
 
 1. Download this repository as a ZIP and extract it.
-2. Run `run.bat` once. It copies Oyy into `%LOCALAPPDATA%\\Oyy` so the startup shortcut does not depend on the extracted ZIP folder staying in place.
-3. Allow microphone access in Windows if asked.
-4. Oyy creates a launcher in your Windows Startup folder. On later Windows sign-ins, it starts automatically; you do not need to run `run.bat` again.
+2. Run `run.bat` once.
+3. Allow microphone access in Windows.
+4. Oyy copies itself to `%LOCALAPPDATA%\Oyy` and creates a launcher in the current user's Startup folder.
 
-## Example
+## Examples
 
 - "Oyy, Chrome kholo"
-- "اوئے، کیلکولیٹر کھولو"
-- "Oyy, Settings kholo"
+- "Oyy, Notepad kholo"
 - "Oyy, YouTube kholo"
-- "Oyy, C:\\Users\\YourName\\Downloads kholo" (replace with an existing path)
+- "Oyy, Google par Python search karo"
+- "Oyy, meri Downloads folder kholo" (a full existing path is the most reliable way to open a specific folder)
+- "Oyy, tum kaisay ho?"
+- "Oyy, C language mein loop kya hota hai?"
 
-Say only "Oyy" first if you want to get its attention, then give your command.
+Right-click the avatar to pause/resume the microphone or close Oyy.
 
 ## Important limitations and privacy
 
-- Speech recognition currently uses Google's online speech-recognition service. Microphone audio is sent to that service for transcription; this is not fully offline.
-- The Urdu voice output depends on Urdu voices installed in Windows. If Windows has no Urdu text-to-speech voice, Oyy may speak with another available voice or may not speak Urdu naturally.
-- Oyy can search Windows' installed-app catalogue and open a matching app, but it cannot guarantee that every app or every spoken phrase will be recognized.
-- Oyy is an app launcher and basic voice-command prototype, not yet a full general-purpose AI that can operate every control inside every application.
-- Oyy itself has no delete/uninstall/format/overwrite feature. However, opening another application does not remove that application's own capabilities; Oyy cannot guarantee that a separately opened app is unable to delete files.
-- The pause button visibly stops microphone listening. Close Oyy to stop it completely.
+- This is an early version, not a full autonomous computer-use agent. It opens supported apps, websites, search pages, and existing paths; it does **not** yet reliably operate arbitrary buttons, menus, or forms inside every application.
+- Speech recognition is online and sends captured speech audio to Google's recognition service. Local Ollama handles AI conversation on the laptop.
+- The local AI model is not guaranteed to answer every question correctly and may use significant memory.
+- Urdu speech output quality depends on the voices installed in Windows. If no Urdu voice is installed, pronunciation may be poor.
+- Oyy itself does not have delete/uninstall/format/overwrite actions and does not run arbitrary terminal commands. However, an application that Oyy opens retains its own capabilities; Oyy cannot guarantee that another app cannot delete files.
+- Startup runs after Windows sign-in, not before login.
+- The code has not been tested on every laptop or microphone. If the microphone is not detected, send the exact error or a screenshot.
 
 ## Requirements
 
-Python and the packages in `requirements.txt` are required. Microphone access and an internet connection are needed for online speech recognition.
+- Windows 11
+- Python available as `py` in Command Prompt
+- Packages in `requirements.txt`
+- Microphone permission
+- Internet for Google speech recognition and initial Ollama model download
