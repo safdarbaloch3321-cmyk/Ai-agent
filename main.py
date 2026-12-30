@@ -6,9 +6,12 @@ import subprocess
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk
 import webbrowser
+import json
+import urllib.request
+import urllib.error
 from pathlib import Path
+from urllib.parse import quote_plus
 
 try:
     import speech_recognition as sr
@@ -22,6 +25,16 @@ try:
 except ImportError:
     pyttsx3 = None
 
+OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
+OLLAMA_MODEL = "qwen2.5:3b"
+SYSTEM_PROMPT = (
+    "You are Oyy, a helpful and professional desktop voice assistant. "
+    "Reply naturally and concisely in the language the user uses, especially Urdu or Roman Urdu. "
+    "You can answer general questions, explain things, and have friendly conversation. "
+    "Do not claim you performed computer actions unless the app confirms them. "
+    "You cannot delete files, uninstall apps, format drives, overwrite existing files, "
+    "run terminal commands, or bypass security. If asked for those actions, politely refuse."
+)
 APP_ALIASES = {
     "chrome": ["chrome", "google chrome", "کروم", "گوگل کروم"],
     "edge": ["edge", "microsoft edge", "ایج"],
@@ -38,11 +51,13 @@ APP_ALIASES = {
 }
 SITES = {
     "youtube": "https://www.youtube.com",
+    "یوٹیوب": "https://www.youtube.com",
     "google": "https://www.google.com",
+    "گوگل": "https://www.google.com",
     "gmail": "https://mail.google.com",
 }
 BLOCKED_WORDS = [
-    "delete", "remove", "erase", "uninstall", "format", "overwrite",
+    "delete", "remove", "erase", "uninstall", "format", "overwrite", "wipe",
     "ڈیلیٹ", "حذف", "مٹا", "فارمیٹ", "ان انسٹال", "اوور رائٹ"
 ]
 
@@ -57,7 +72,7 @@ class Oyy:
     def __init__(self, root):
         self.root = root
         self.root.title("Oyy")
-        self.root.geometry("88x96+30+160")
+        self.root.geometry("94x104+30+160")
         self.root.attributes("-topmost", True)
         self.root.overrideredirect(True)
         self.root.resizable(False, False)
@@ -66,14 +81,15 @@ class Oyy:
         self.paused = False
         self.speaking = threading.Event()
         self.tts_lock = threading.Lock()
+        self.ai_lock = threading.Lock()
+        self.history = []
         self.status = tk.StringVar(value="تیار ہوں — مجھے 'اوئے' کہہ کر بلائیں")
-        self.last_heard = tk.StringVar(value="میں آپ کی آواز سننے کے لیے تیار ہوں۔")
         self.voice = None
+
         if pyttsx3:
             try:
                 self.voice = pyttsx3.init()
                 self.voice.setProperty("rate", 155)
-                # Prefer an installed Urdu voice if Windows provides one.
                 for item in self.voice.getProperty("voices"):
                     label = (item.name + " " + item.id).lower()
                     if "urdu" in label or "pak" in label:
@@ -82,16 +98,15 @@ class Oyy:
             except Exception:
                 self.voice = None
 
-        # Compact, borderless human-like desktop companion. No minimize button.
-        self.face = tk.Canvas(root, width=84, height=92, bg="#101827",
+        self.face = tk.Canvas(root, width=94, height=104, bg="#101827",
                               highlightthickness=0, cursor="hand2")
         self.face.pack(fill="both", expand=True)
-        self.draw_face(False)
+        self.draw_face("ready")
 
-        # Right-click provides pause/resume and exit without visible window controls.
         self.menu = tk.Menu(root, tearoff=0, bg="#203449", fg="white",
                             activebackground="#365b7b", activeforeground="white")
         self.menu.add_command(label="مائیک روکیں / چلائیں", command=self.toggle_pause)
+        self.menu.add_command(label="Oyy کی حالت", command=self.show_status)
         self.menu.add_separator()
         self.menu.add_command(label="Oyy بند کریں", command=self.close)
 
@@ -104,33 +119,42 @@ class Oyy:
         self.install_startup()
         self.respond("السلام علیکم! میں اوئے ہوں۔ مجھے 'اوئے' کہہ کر اپنی بات بتائیں۔", speak=True)
         if sr is None or sd is None:
-            self.status.set("مائیک کے پیکجز دستیاب نہیں؛ run.bat دوبارہ چلائیں۔")
+            self.set_status("مائیک کے پیکجز دستیاب نہیں؛ setup دوبارہ چلائیں۔")
         else:
             threading.Thread(target=self.listen_loop, daemon=True).start()
 
-    def draw_face(self, active):
+    def draw_face(self, state):
         self.face.delete("all")
-        # Simple friendly human avatar: hair, face, neck and shoulders.
-        ring = "#72d6ff" if active else "#456783"
-        self.face.create_oval(5, 3, 79, 77, fill="#172b40", outline=ring, width=3)
-        self.face.create_oval(25, 13, 59, 51, fill="#e7b995", outline="")
-        self.face.create_arc(23, 8, 61, 39, start=0, extent=180,
+        ring = {"ready": "#456783", "listening": "#55df9a",
+                "thinking": "#f2c66d", "speaking": "#72d6ff"}.get(state, "#456783")
+        self.face.create_oval(5, 3, 89, 87, fill="#172b40", outline=ring, width=4)
+        self.face.create_oval(31, 17, 63, 55, fill="#e7b995", outline="")
+        self.face.create_arc(29, 11, 65, 43, start=0, extent=180,
                              style="pieslice", fill="#273344", outline="#273344")
-        self.face.create_oval(33, 31, 37, 35, fill="#17202a", outline="")
-        self.face.create_oval(47, 31, 51, 35, fill="#17202a", outline="")
-        self.face.create_arc(35, 35, 49, 46, start=205, extent=130,
+        self.face.create_oval(38, 34, 42, 38, fill="#17202a", outline="")
+        self.face.create_oval(52, 34, 56, 38, fill="#17202a", outline="")
+        self.face.create_arc(40, 38, 54, 49, start=205, extent=130,
                              style="arc", outline="#8b4d43", width=2)
-        self.face.create_rectangle(38, 48, 46, 57, fill="#d8a783", outline="")
-        self.face.create_arc(16, 48, 68, 91, start=0, extent=180,
+        self.face.create_rectangle(42, 52, 52, 61, fill="#d8a783", outline="")
+        self.face.create_arc(18, 57, 76, 103, start=0, extent=180,
                              style="pieslice", fill="#397da8", outline="#397da8")
-        if active:
-            self.face.create_oval(67, 66, 79, 78, fill="#55df9a", outline="#d7fff0", width=2)
+        if state == "listening":
+            self.face.create_oval(73, 72, 85, 84, fill="#55df9a", outline="#d7fff0", width=2)
+        elif state == "thinking":
+            self.face.create_oval(73, 72, 85, 84, fill="#f2c66d", outline="#fff1c9", width=2)
+        elif state == "speaking":
+            self.face.create_oval(73, 72, 85, 84, fill="#72d6ff", outline="#e2f8ff", width=2)
 
     def show_menu(self, event):
         try:
             self.menu.tk_popup(event.x_root, event.y_root)
         finally:
             self.menu.grab_release()
+
+    def show_status(self):
+        state = "مائیک بند ہے" if self.paused else "مائیک فعال ہے"
+        message = state + "\nAI model: " + OLLAMA_MODEL
+        self.respond(message, speak=True)
 
     def drag_start(self, event):
         self._drag_x = event.x_root - self.root.winfo_x()
@@ -140,42 +164,37 @@ class Oyy:
         self.root.geometry(f"+{event.x_root-self._drag_x}+{event.y_root-self._drag_y}")
 
     def install_startup(self):
-        # Create a Startup-folder launcher; no registry changes are made.
         try:
             startup = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup"
             startup.mkdir(parents=True, exist_ok=True)
             launcher = Path(__file__).resolve()
             vbs = startup / "Oyy.vbs"
             escaped = str(launcher).replace('"', '""')
-            script = (
-                'Set sh = CreateObject("WScript.Shell")\n'
-                f'sh.Run "py ""{escaped}""", 0, False\n'
-            )
+            script = ('Set sh = CreateObject("WScript.Shell")\n'
+                      f'sh.Run "py ""{escaped}""", 0, False\n')
             if not vbs.exists() or vbs.read_text(encoding="utf-8", errors="ignore") != script:
                 vbs.write_text(script, encoding="utf-8")
         except Exception:
-            self.root.after(0, lambda: self.status.set("Startup خودکار سیٹ نہ ہو سکا؛ run.bat سے چلائیں۔"))
+            self.root.after(0, lambda: self.set_status("Startup خودکار سیٹ نہ ہو سکا۔"))
 
-    def set_status(self, message, heard=None, active=False):
+    def set_status(self, message, active="ready"):
         if not self.running:
             return
         self.status.set(message)
-        if heard is not None:
-            self.last_heard.set(heard)
         self.draw_face(active)
 
     def respond(self, message, speak=True):
-        self.root.after(0, lambda m=message: self.set_status(m, active=speak))
+        self.root.after(0, lambda m=message: self.set_status(m, "speaking" if speak else "ready"))
         if speak:
             self.say(message)
 
     def say(self, message):
         if not self.voice:
             return
-
         def worker():
             with self.tts_lock:
                 self.speaking.set()
+                self.root.after(0, lambda: self.draw_face("speaking"))
                 try:
                     self.voice.say(message)
                     self.voice.runAndWait()
@@ -185,15 +204,14 @@ class Oyy:
                     self.speaking.clear()
                     if self.running:
                         self.root.after(0, lambda: self.set_status(
-                            "سن رہا ہوں — 'اوئے' کہہ کر بلائیں۔" if not self.paused else "مائیک عارضی طور پر بند ہے۔"
-                        ))
+                            "مائیک عارضی طور پر بند ہے۔" if self.paused else "سن رہا ہوں — 'اوئے' کہہ کر بلائیں۔",
+                            "ready"))
         threading.Thread(target=worker, daemon=True).start()
 
     def toggle_pause(self):
         self.paused = not self.paused
-        self.pause_button.configure(text="آواز چلائیں" if self.paused else "آواز روکیں")
         self.set_status("مائیک عارضی طور پر بند ہے۔" if self.paused else "سن رہا ہوں — 'اوئے' کہہ کر بلائیں۔")
-
+    
     def listen_loop(self):
         recognizer = sr.Recognizer()
         recognizer.dynamic_energy_threshold = True
@@ -211,14 +229,13 @@ class Oyy:
                     while self.running and not self.paused and not self.speaking.is_set():
                         data, overflow = stream.read(rate // 4)
                         raw = bytes(data)
-                        # RMS energy detects speech boundaries; no audio is saved to disk.
                         samples = struct.unpack("<" + "h" * (len(raw) // 2), raw)
                         level = math.sqrt(sum(sample * sample for sample in samples) / max(1, len(samples)))
                         if level > 450:
                             speech_started = True
                             quiet_chunks = 0
                             chunks.append(raw)
-                            self.root.after(0, lambda: self.draw_face(True))
+                            self.root.after(0, lambda: self.draw_face("listening"))
                         elif speech_started:
                             chunks.append(raw)
                             quiet_chunks += 1
@@ -234,10 +251,10 @@ class Oyy:
                 except sr.UnknownValueError:
                     continue
                 except sr.RequestError:
-                    self.root.after(0, lambda: self.set_status("انٹرنیٹ یا speech service دستیاب نہیں۔"))
+                    self.root.after(0, lambda: self.set_status("آواز سمجھنے کے لیے انٹرنیٹ درکار ہے۔"))
                     time.sleep(2)
                     continue
-                self.root.after(0, lambda h=heard: self.set_status("آپ نے کہا: " + h, h, True))
+                self.root.after(0, lambda h=heard: self.set_status("آپ نے کہا: " + h, "thinking"))
                 self.handle_voice(heard)
             except Exception as error:
                 msg = str(error)
@@ -256,45 +273,60 @@ class Oyy:
             return
         self.process(command)
 
+    def launch_app(self, app):
+        commands = {
+            "chrome": ["cmd", "/c", "start", "", "chrome"],
+            "edge": ["cmd", "/c", "start", "", "msedge"],
+            "notepad": ["notepad.exe"],
+            "calculator": ["calc.exe"],
+            "paint": ["mspaint.exe"],
+            "explorer": ["explorer.exe"],
+            "settings": ["cmd", "/c", "start", "", "ms-settings:"],
+            "control panel": ["control.exe"],
+            "task manager": ["taskmgr.exe"],
+            "word": ["cmd", "/c", "start", "", "winword"],
+            "excel": ["cmd", "/c", "start", "", "excel"],
+            "vscode": ["cmd", "/c", "start", "", "code"],
+        }
+        subprocess.Popen(commands[app])
+
     def process(self, raw):
         text = clean_command(raw)
         if any(word in text for word in BLOCKED_WORDS):
-            self.respond("معذرت، میری اجازت میں فائل ڈیلیٹ، ان انسٹال یا فارمیٹ کرنا شامل نہیں۔")
+            self.respond("معذرت، فائل ڈیلیٹ، ان انسٹال یا فارمیٹ کرنا میری اجازت میں شامل نہیں۔")
             return
         if any(word in text for word in ["help", "مدد", "کیا کر سکتے"]):
-            self.respond("آپ کسی ایپ، فائل، فولڈر یا ویب سائٹ کا نام لے کر کہہ سکتے ہیں کہ اسے کھولو۔")
+            self.respond("میں گفتگو کر سکتا ہوں، ایپس اور ویب سائٹس کھول سکتا ہوں، اور موجودہ فائل یا فولڈر پاتھ کھول سکتا ہوں۔")
             return
+
+        # Search requests are safely opened as a Google results page.
+        search_markers = ["search for ", "google ", "پر سرچ کرو ", "تلاش کرو "]
+        for marker in search_markers:
+            if marker in text:
+                query = text.split(marker, 1)[1].strip()
+                if query:
+                    webbrowser.open("https://www.google.com/search?q=" + quote_plus(query))
+                    self.respond("جی، گوگل پر تلاش کر رہا ہوں۔")
+                    return
+
         for site, url in SITES.items():
-            if site in text or (site == "youtube" and "یوٹیوب" in text) or (site == "google" and "گوگل" in text):
+            if site in text:
                 webbrowser.open(url)
-                self.respond(f"جی، {site} کھول رہا ہوں۔")
+                self.respond("جی، ویب سائٹ کھول رہا ہوں۔")
                 return
+
         target = text
         for phrase in ["open ", " kholo", " کھولو", " کھول دو", " کھولیں", " کھول"]:
             target = target.replace(phrase, " ").strip()
         for app, aliases in APP_ALIASES.items():
             if any(alias in target for alias in aliases):
                 try:
-                    commands = {
-                        "chrome": ["cmd", "/c", "start", "", "chrome"],
-                        "edge": ["cmd", "/c", "start", "", "msedge"],
-                        "notepad": ["notepad.exe"],
-                        "calculator": ["calc.exe"],
-                        "paint": ["mspaint.exe"],
-                        "explorer": ["explorer.exe"],
-                        "settings": ["cmd", "/c", "start", "", "ms-settings:"],
-                        "control panel": ["control.exe"],
-                        "task manager": ["taskmgr.exe"],
-                        "word": ["cmd", "/c", "start", "", "winword"],
-                        "excel": ["cmd", "/c", "start", "", "excel"],
-                        "vscode": ["cmd", "/c", "start", "", "code"],
-                    }
-                    subprocess.Popen(commands[app])
+                    self.launch_app(app)
                     self.respond("جی، " + app + " کھول رہا ہوں۔")
                 except Exception:
-                    self.respond("یہ ایپ نہیں کھل سکی۔ ممکن ہے یہ انسٹال نہ ہو۔")
+                    self.respond("یہ ایپ نہیں کھل سکی۔ ممکن ہے انسٹال نہ ہو۔")
                 return
-        # Open a user-specified existing file or folder path without shell execution.
+
         path = os.path.expandvars(os.path.expanduser(target.strip().strip('"')))
         if path and os.path.exists(path):
             try:
@@ -303,24 +335,40 @@ class Oyy:
             except Exception:
                 self.respond("یہ فائل یا فولڈر نہیں کھل سکا۔")
             return
-        # Ask Windows to find a matching installed app from its Start Apps catalogue.
-        if target:
+
+        # Use local Ollama for open-ended conversation; it never receives OS tool access.
+        self.ask_local_ai(raw)
+
+    def ask_local_ai(self, prompt):
+        def worker():
+            self.root.after(0, lambda: self.set_status("سوچ رہا ہوں…", "thinking"))
             try:
-                ps = (
-                    "$n=$env:OYY_APP_QUERY; "
-                    "$a=Get-StartApps | Where-Object { $_.Name -like ('*'+$n+'*') } | Select-Object -First 1; "
-                    "if ($a) { Start-Process ('shell:AppsFolder\\'+$a.AppID); exit 0 } else { exit 2 }"
-                )
-                env = os.environ.copy()
-                env["OYY_APP_QUERY"] = target
-                result = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                                        env=env, capture_output=True, timeout=12)
-                if result.returncode == 0:
-                    self.respond("جی، ونڈوز میں ملنے والی ایپ کھول رہا ہوں۔")
-                    return
+                with self.ai_lock:
+                    self.history.append({"role": "user", "content": prompt})
+                    self.history = self.history[-12:]
+                    payload = {
+                        "model": OLLAMA_MODEL,
+                        "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + self.history,
+                        "stream": False,
+                        "options": {"temperature": 0.65, "num_ctx": 2048}
+                    }
+                    request = urllib.request.Request(
+                        OLLAMA_URL,
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST")
+                    with urllib.request.urlopen(request, timeout=90) as response:
+                        data = json.loads(response.read().decode("utf-8"))
+                    answer = data.get("message", {}).get("content", "").strip()
+                    if not answer:
+                        answer = "معذرت، مجھے اس سوال کا جواب نہیں ملا۔"
+                    self.history.append({"role": "assistant", "content": answer})
+                self.respond(answer)
+            except (urllib.error.URLError, TimeoutError, OSError):
+                self.respond("مقامی AI ابھی دستیاب نہیں۔ براہ کرم Ollama چلائیں اور qwen2.5:3b ماڈل ڈاؤن لوڈ کریں۔")
             except Exception:
-                pass
-        self.respond("مجھے یہ ایپ یا راستہ نہیں ملا۔ اس کا درست نام یا مکمل فائل پاتھ بتائیں۔")
+                self.respond("معذرت، جواب تیار کرتے ہوئے مسئلہ پیش آیا۔ دوبارہ کوشش کریں۔")
+        threading.Thread(target=worker, daemon=True).start()
 
     def close(self):
         self.running = False
