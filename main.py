@@ -72,7 +72,7 @@ class Oyy:
     def __init__(self, root):
         self.root = root
         self.root.title("Oyy")
-        self.root.geometry(f"112x124+{max(8, self.root.winfo_screenwidth()-132)}+{max(8, self.root.winfo_screenheight()-164)}")
+        self.root.geometry(f"46x50+{max(8, self.root.winfo_screenwidth()-58)}+{max(8, self.root.winfo_screenheight()-72)}")
         self.root.attributes("-topmost", True)
         self.root.overrideredirect(True)
         self.root.resizable(False, False)
@@ -84,7 +84,9 @@ class Oyy:
         self.ai_lock = threading.Lock()
         self.history = []
         self.awaiting_command_until = 0
-        self.status = tk.StringVar(value="تیار ہوں — مجھے 'اوئے' کہہ کر بلائیں")
+        self.expanded = False
+        self.status = tk.StringVar(value="Oyy ready")
+
         self.voice = None
 
         if pyttsx3:
@@ -99,7 +101,7 @@ class Oyy:
             except Exception:
                 self.voice = None
 
-        self.face = tk.Canvas(root, width=112, height=124, bg="#101827",
+        self.face = tk.Canvas(root, width=46, height=50, bg="#101827",
                               highlightthickness=0, cursor="hand2")
         self.face.pack(fill="both", expand=True)
         self.draw_face("ready")
@@ -118,7 +120,7 @@ class Oyy:
             widget.bind("<Button-2>", self.show_menu)
 
         self.install_startup()
-        self.respond("السلام علیکم! میں اوئے ہوں۔ پہلے اوئے کہیں، پھر اپنی بات بتائیں۔", speak=True)
+        self.respond("السلام علیکم! میں اوئے ہوں۔ اب آپ مجھ سے براہِ راست بات کر سکتے ہیں۔", speak=True)
         if sr is None or sd is None:
             self.set_status("مائیک کے پیکجز دستیاب نہیں؛ setup دوبارہ چلائیں۔")
         else:
@@ -128,9 +130,16 @@ class Oyy:
         self.face.delete("all")
         ring = {"ready": "#52728f", "listening": "#55df9a",
                 "thinking": "#f2c66d", "speaking": "#72d6ff"}.get(state, "#52728f")
+        if state == "ready":
+            self.face.create_oval(2, 2, 44, 44, fill="#172b40", outline="#52728f", width=2)
+            self.face.create_oval(13, 11, 33, 32, fill="#e9b995", outline="#c58e70")
+            self.face.create_arc(12, 7, 34, 24, start=0, extent=180, style="pieslice", fill="#263344", outline="#263344")
+            self.face.create_oval(18, 21, 20, 23, fill="#18212b", outline="")
+            self.face.create_oval(26, 21, 28, 23, fill="#18212b", outline="")
+            self.face.create_arc(19, 23, 28, 29, start=205, extent=130, style="arc", outline="#92584a", width=1)
+            return
         self.face.create_oval(5, 3, 107, 105, fill="#101b2b", outline="#263c53", width=2)
         self.face.create_oval(10, 8, 102, 100, fill="#172b40", outline=ring, width=3)
-        # Friendly compact doll-like avatar
         self.face.create_oval(36, 22, 76, 68, fill="#e9b995", outline="#c58e70", width=1)
         self.face.create_oval(33, 13, 79, 42, fill="#263344", outline="#263344")
         self.face.create_arc(34, 14, 78, 48, start=0, extent=180, style="pieslice", fill="#263344", outline="#263344")
@@ -139,9 +148,21 @@ class Oyy:
         self.face.create_arc(49, 49, 64, 61, start=205, extent=130, style="arc", outline="#92584a", width=2)
         self.face.create_arc(23, 64, 89, 119, start=0, extent=180, style="pieslice", fill="#4388b5", outline="#4388b5")
         self.face.create_text(56, 116, text="OYY", fill="#eaf5ff", font=("Segoe UI", 8, "bold"))
-        if state != "ready":
-            dot = {"listening": "#55df9a", "thinking": "#f2c66d", "speaking": "#72d6ff"}[state]
-            self.face.create_oval(86, 79, 99, 92, fill=dot, outline="#f1f7ff", width=2)
+        # Waving robot hand while active
+        self.face.create_line(82, 78, 96, 65, fill="#e9b995", width=5, capstyle="round")
+        self.face.create_line(95, 65, 100, 54, fill="#e9b995", width=4, capstyle="round")
+        self.face.create_oval(86, 79, 99, 92, fill=ring, outline="#f1f7ff", width=2)
+
+    def set_avatar_size(self, expanded):
+        if self.expanded == expanded:
+            return
+        self.expanded = expanded
+        width, height = (112, 124) if expanded else (46, 50)
+        x = max(8, self.root.winfo_screenwidth() - width - 8)
+        y = max(8, self.root.winfo_screenheight() - height - 42)
+        self.root.geometry(f"{width}x{height}+{x}+{y}")
+        self.face.configure(width=width, height=height)
+
 
     def show_menu(self, event):
         try:
@@ -179,6 +200,7 @@ class Oyy:
         if not self.running:
             return
         self.status.set(message)
+        self.set_avatar_size(active != "ready")
         self.draw_face(active)
 
     def respond(self, message, speak=True):
@@ -202,7 +224,7 @@ class Oyy:
                     self.speaking.clear()
                     if self.running:
                         self.root.after(0, lambda: self.set_status(
-                            "مائیک عارضی طور پر بند ہے۔" if self.paused else "سن رہا ہوں — 'اوئے' کہہ کر بلائیں۔",
+                            "مائیک عارضی طور پر بند ہے۔" if self.paused else "Oyy ready",
                             "ready"))
         threading.Thread(target=worker, daemon=True).start()
 
@@ -260,22 +282,12 @@ class Oyy:
                 time.sleep(2)
 
     def handle_voice(self, heard):
+        # Conversation mode: every complete spoken turn is handled.
+        # No wake word and no ten-second follow-up timer are required.
         text = clean_command(heard)
-        wake_words = ["oyy", "oye", "oy", "اوئے", "اوے", "اوی", "اوئی"]
-        found = next((word for word in wake_words if word in text), None)
-        if found:
-            command = text.replace(found, "", 1).strip()
-            if not command:
-                self.awaiting_command_until = time.time() + 10
-                self.respond("جی، بتائیں کیا کرنا ہے؟")
-                return
-            self.awaiting_command_until = 0
-            self.process(command)
+        if not text:
             return
-        # Also accept the next sentence after the wake word for 10 seconds.
-        if time.time() <= self.awaiting_command_until:
-            self.awaiting_command_until = 0
-            self.process(text)
+        self.process(text)
 
 
     def launch_app(self, app):
