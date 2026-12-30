@@ -1,10 +1,10 @@
 # Oyy — Urdu Windows Desktop Assistant
 
-Oyy is a small floating Windows 11 desktop companion. Say **"Oyy"** / **"اوئے"**, then speak a request.
+Oyy is a small floating Windows 11 desktop companion. Say **"Oyy"** / **"اوئے"**, then speak a request. You can say the wake word first and give the command in the next sentence within about 10 seconds.
 
 ## Current capabilities
 
-- Small, draggable, always-on-top human avatar with listening/thinking/speaking indicators.
+- Small, draggable, always-on-top doll-style avatar in the bottom-right corner, with listening/thinking/speaking indicators.\n- Supports wake word and follow-up command as two separate utterances.
 - Starts with the current Windows user after sign-in.
 - Speech recognition through Google's online speech-recognition service (microphone audio is sent to Google for transcription).
 - Urdu text-to-speech using an installed Windows voice when available.
@@ -36,7 +36,7 @@ The model download needs internet. Once downloaded, general conversation can run
 
 ## Examples
 
-- "Oyy, Chrome kholo"
+- "Oyy" (wait for the reply), then "Chrome kholo"\n- "Oyy, Chrome kholo"
 - "Oyy, Notepad kholo"
 - "Oyy, YouTube kholo"
 - "Oyy, Google par Python search karo"
