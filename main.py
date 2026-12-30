@@ -8,6 +8,12 @@ try:
     import speech_recognition as sr
 except ImportError:
     sr = None
+
+try:
+    import sounddevice as sd
+except ImportError:
+    sd = None
+
 try:
     import pyttsx3
 except ImportError:
@@ -23,6 +29,7 @@ APPS = {
 }
 SITES = {"youtube": ["youtube", "یوٹیوب"], "google": ["google", "گوگل"]}
 
+
 class Assistant:
     def __init__(self, root):
         self.root = root
@@ -37,6 +44,7 @@ class Assistant:
                 self.voice.setProperty("rate", 165)
             except Exception:
                 pass
+
         frame = ttk.Frame(root, padding=18)
         frame.pack(fill="both", expand=True)
         ttk.Label(frame, text="MY AI ASSISTANT", font=("Segoe UI", 20, "bold")).pack(anchor="w")
@@ -44,6 +52,7 @@ class Assistant:
         self.chat = tk.Text(frame, height=14, wrap="word", state="disabled")
         self.chat.pack(fill="both", expand=True, pady=(0, 10))
         self.add_line("Agent", "السلام علیکم! آپ کیا کھولنا چاہتے ہیں؟")
+
         row = ttk.Frame(frame)
         row.pack(fill="x")
         self.entry_var = tk.StringVar()
@@ -64,12 +73,14 @@ class Assistant:
     def say(self, message):
         if not self.voice:
             return
+
         def run():
             try:
                 self.voice.say(message)
                 self.voice.runAndWait()
             except Exception:
                 pass
+
         threading.Thread(target=run, daemon=True).start()
 
     def send(self):
@@ -82,9 +93,9 @@ class Assistant:
     def process(self, raw):
         text = " ".join(raw.lower().strip().replace("؟", "").split())
         if any(x in text for x in ["help", "مدد", "کیا کر سکتے"]):
-            reply = "میں Chrome، Edge، Notepad، Calculator، Paint، File Explorer، Google اور YouTube کھول سکتا ہوں۔"
-            self.respond(reply)
+            self.respond("میں Chrome، Edge، Notepad، Calculator، Paint، File Explorer، Google اور YouTube کھول سکتا ہوں۔")
             return
+
         for app, aliases in APPS.items():
             if any(alias in text for alias in aliases):
                 try:
@@ -101,11 +112,13 @@ class Assistant:
                 except Exception as error:
                     self.respond(f"یہ app نہیں کھل سکی: {error}")
                 return
+
         for site, aliases in SITES.items():
             if any(alias in text for alias in aliases):
                 webbrowser.open("https://www.youtube.com" if site == "youtube" else "https://www.google.com")
                 self.respond(f"{site} کھول دیا ہے۔")
                 return
+
         self.respond("یہ command ابھی شامل نہیں۔ Supported commands کے لیے Help لکھیں۔")
 
     def respond(self, message):
@@ -116,15 +129,26 @@ class Assistant:
         if sr is None:
             messagebox.showerror("Missing package", "SpeechRecognition install نہیں ہے۔ run.bat دوبارہ چلائیں۔")
             return
+        if sd is None:
+            messagebox.showerror("Missing package", "sounddevice install نہیں ہے۔ run.bat دوبارہ چلائیں۔")
+            return
         threading.Thread(target=self._listen_worker, daemon=True).start()
 
     def _listen_worker(self):
-        self.root.after(0, lambda: self.status.set("سن رہا ہوں… ابھی بولیں۔"))
+        self.root.after(0, lambda: self.status.set("سن رہا ہوں… اب 6 seconds تک بولیں۔"))
         try:
+            sample_rate = 16000
+            duration = 6
+            with sd.RawInputStream(
+                samplerate=sample_rate,
+                blocksize=0,
+                dtype="int16",
+                channels=1,
+            ) as stream:
+                audio_bytes, overflowed = stream.read(sample_rate * duration)
+
+            audio = sr.AudioData(bytes(audio_bytes), sample_rate, 2)
             recognizer = sr.Recognizer()
-            with sr.Microphone() as mic:
-                recognizer.adjust_for_ambient_noise(mic, duration=0.5)
-                audio = recognizer.listen(mic, timeout=5, phrase_time_limit=7)
             heard = recognizer.recognize_google(audio, language="ur-PK")
             self.root.after(0, lambda: self.add_line("You (voice)", heard))
             self.root.after(0, lambda: self.process(heard))
@@ -132,6 +156,7 @@ class Assistant:
         except Exception as error:
             self.root.after(0, lambda: self.status.set("Voice input نہیں ملا؛ دوبارہ کوشش کریں۔"))
             self.root.after(0, lambda: self.add_line("System", f"Voice error: {error}"))
+
 
 if __name__ == "__main__":
     root = tk.Tk()
