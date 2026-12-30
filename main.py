@@ -145,7 +145,7 @@ class Oyy:
             escaped = str(launcher).replace('"', '""')
             script = (
                 'Set sh = CreateObject("WScript.Shell")\n'
-                f'sh.Run "cmd /c ""{escaped}""", 0, False\n'
+                f'sh.Run "py ""{escaped}""", 0, False\n'
             )
             if not vbs.exists() or vbs.read_text(encoding="utf-8", errors="ignore") != script:
                 vbs.write_text(script, encoding="utf-8")
