@@ -72,7 +72,7 @@ class Oyy:
     def __init__(self, root):
         self.root = root
         self.root.title("Oyy")
-        self.root.geometry("112x124+30+160")
+        self.root.geometry(f"112x124+{max(8, self.root.winfo_screenwidth()-132)}+{max(8, self.root.winfo_screenheight()-164)}")
         self.root.attributes("-topmost", True)
         self.root.overrideredirect(True)
         self.root.resizable(False, False)
