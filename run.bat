@@ -21,6 +21,17 @@ if errorlevel 1 (
 )
 
 echo.
+where ollama >nul 2>nul
+if errorlevel 1 (
+  echo Ollama was not found. Oyy can still open supported apps and websites.
+  echo For local AI conversation, install Ollama from https://ollama.com/download/windows
+  echo Then run: ollama pull qwen2.5:3b
+) else (
+  echo Checking local AI model...
+  ollama pull qwen2.5:3b
+)
+
+echo.
 echo Starting Oyy. It will register itself to start with Windows.
 py "%INSTALL_DIR%\main.py"
 pause
