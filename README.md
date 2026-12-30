@@ -15,9 +15,9 @@ Oyy is a small floating Windows desktop assistant. It is designed to start with 
 ## Setup
 
 1. Download this repository as a ZIP and extract it.
-2. Run `run.bat`.
+2. Run `run.bat` once. It copies Oyy into `%LOCALAPPDATA%\\Oyy` so the startup shortcut does not depend on the extracted ZIP folder staying in place.
 3. Allow microphone access in Windows if asked.
-4. Keep Oyy running. It will add its launcher to your Windows Startup folder for the next sign-in.
+4. Oyy creates a launcher in your Windows Startup folder. On later Windows sign-ins, it starts automatically; you do not need to run `run.bat` again.
 
 ## Example
 
