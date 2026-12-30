@@ -154,8 +154,9 @@ class Assistant:
             self.root.after(0, lambda: self.process(heard))
             self.root.after(0, lambda: self.status.set("Command complete."))
         except Exception as error:
+            error_message = str(error)
             self.root.after(0, lambda: self.status.set("Voice input نہیں ملا؛ دوبارہ کوشش کریں۔"))
-            self.root.after(0, lambda: self.add_line("System", f"Voice error: {error}"))
+            self.root.after(0, lambda msg=error_message: self.add_line("System", f"Voice error: {msg}"))
 
 
 if __name__ == "__main__":
