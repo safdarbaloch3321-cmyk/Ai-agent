@@ -255,7 +255,7 @@ class Oyy:
                             speech_started = True
                             quiet_chunks = 0
                             chunks.append(raw)
-                            self.root.after(0, lambda: self.draw_face("listening"))
+                            self.root.after(0, lambda: self.set_status("سن رہا ہوں…", "listening"))
                         elif speech_started:
                             chunks.append(raw)
                             quiet_chunks += 1
@@ -289,6 +289,28 @@ class Oyy:
             return
         self.process(text)
 
+
+    def find_start_menu_app(self, spoken_name):
+        """Open a matching installed Start Menu shortcut without running shell commands."""
+        roots = [
+            Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
+            Path(os.environ.get("PROGRAMDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
+        ]
+        wanted = clean_command(spoken_name)
+        if not wanted:
+            return False
+        for root in roots:
+            if not root.exists():
+                continue
+            try:
+                for shortcut in root.rglob("*.lnk"):
+                    label = clean_command(shortcut.stem)
+                    if wanted == label or wanted in label or label in wanted:
+                        os.startfile(str(shortcut))
+                        return True
+            except (OSError, PermissionError):
+                continue
+        return False
 
     def launch_app(self, app):
         commands = {
@@ -351,6 +373,17 @@ class Oyy:
                 self.respond("جی، آپ کی فائل یا فولڈر کھول رہا ہوں۔")
             except Exception:
                 self.respond("یہ فائل یا فولڈر نہیں کھل سکا۔")
+            return
+
+        # Match other installed applications by their Start Menu shortcut names.
+        open_prefixes = ["open ", "launch ", "start ", "کھولو ", "کھول دو ", "چلاؤ "]
+        app_name = text
+        for prefix in open_prefixes:
+            if app_name.startswith(prefix):
+                app_name = app_name[len(prefix):].strip()
+                break
+        if app_name and self.find_start_menu_app(app_name):
+            self.respond("جی، " + app_name + " کھول رہا ہوں۔")
             return
 
         # Use local Ollama for open-ended conversation; it never receives OS tool access.
