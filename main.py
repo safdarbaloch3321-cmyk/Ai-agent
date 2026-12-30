@@ -210,6 +210,7 @@ class Oyy:
 
     def say(self, message):
         if not self.voice:
+            self.root.after(0, lambda: self.set_status("آواز کے لیے Windows voice دستیاب نہیں۔", "ready"))
             return
         def worker():
             with self.tts_lock:
