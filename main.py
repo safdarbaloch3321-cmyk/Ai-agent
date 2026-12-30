@@ -1,5 +1,7 @@
 import os
 import re
+import struct
+import math
 import subprocess
 import threading
 import time
@@ -206,8 +208,8 @@ class Oyy:
                         data, overflow = stream.read(rate // 4)
                         raw = bytes(data)
                         # RMS energy detects speech boundaries; no audio is saved to disk.
-                        import audioop
-                        level = audioop.rms(raw, 2)
+                        samples = struct.unpack("<" + "h" * (len(raw) // 2), raw)
+                        level = math.sqrt(sum(sample * sample for sample in samples) / max(1, len(samples)))
                         if level > 450:
                             speech_started = True
                             quiet_chunks = 0
