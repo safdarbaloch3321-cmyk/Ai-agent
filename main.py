@@ -72,7 +72,7 @@ class Oyy:
     def __init__(self, root):
         self.root = root
         self.root.title("Oyy")
-        self.root.geometry("94x104+30+160")
+        self.root.geometry("112x124+30+160")
         self.root.attributes("-topmost", True)
         self.root.overrideredirect(True)
         self.root.resizable(False, False)
@@ -83,6 +83,7 @@ class Oyy:
         self.tts_lock = threading.Lock()
         self.ai_lock = threading.Lock()
         self.history = []
+        self.awaiting_command_until = 0
         self.status = tk.StringVar(value="تیار ہوں — مجھے 'اوئے' کہہ کر بلائیں")
         self.voice = None
 
@@ -98,7 +99,7 @@ class Oyy:
             except Exception:
                 self.voice = None
 
-        self.face = tk.Canvas(root, width=94, height=104, bg="#101827",
+        self.face = tk.Canvas(root, width=112, height=124, bg="#101827",
                               highlightthickness=0, cursor="hand2")
         self.face.pack(fill="both", expand=True)
         self.draw_face("ready")
@@ -117,7 +118,7 @@ class Oyy:
             widget.bind("<Button-2>", self.show_menu)
 
         self.install_startup()
-        self.respond("السلام علیکم! میں اوئے ہوں۔ مجھے 'اوئے' کہہ کر اپنی بات بتائیں۔", speak=True)
+        self.respond("السلام علیکم! میں اوئے ہوں۔ پہلے اوئے کہیں، پھر اپنی بات بتائیں۔", speak=True)
         if sr is None or sd is None:
             self.set_status("مائیک کے پیکجز دستیاب نہیں؛ setup دوبارہ چلائیں۔")
         else:
@@ -125,25 +126,22 @@ class Oyy:
 
     def draw_face(self, state):
         self.face.delete("all")
-        ring = {"ready": "#456783", "listening": "#55df9a",
-                "thinking": "#f2c66d", "speaking": "#72d6ff"}.get(state, "#456783")
-        self.face.create_oval(5, 3, 89, 87, fill="#172b40", outline=ring, width=4)
-        self.face.create_oval(31, 17, 63, 55, fill="#e7b995", outline="")
-        self.face.create_arc(29, 11, 65, 43, start=0, extent=180,
-                             style="pieslice", fill="#273344", outline="#273344")
-        self.face.create_oval(38, 34, 42, 38, fill="#17202a", outline="")
-        self.face.create_oval(52, 34, 56, 38, fill="#17202a", outline="")
-        self.face.create_arc(40, 38, 54, 49, start=205, extent=130,
-                             style="arc", outline="#8b4d43", width=2)
-        self.face.create_rectangle(42, 52, 52, 61, fill="#d8a783", outline="")
-        self.face.create_arc(18, 57, 76, 103, start=0, extent=180,
-                             style="pieslice", fill="#397da8", outline="#397da8")
-        if state == "listening":
-            self.face.create_oval(73, 72, 85, 84, fill="#55df9a", outline="#d7fff0", width=2)
-        elif state == "thinking":
-            self.face.create_oval(73, 72, 85, 84, fill="#f2c66d", outline="#fff1c9", width=2)
-        elif state == "speaking":
-            self.face.create_oval(73, 72, 85, 84, fill="#72d6ff", outline="#e2f8ff", width=2)
+        ring = {"ready": "#52728f", "listening": "#55df9a",
+                "thinking": "#f2c66d", "speaking": "#72d6ff"}.get(state, "#52728f")
+        self.face.create_oval(5, 3, 107, 105, fill="#101b2b", outline="#263c53", width=2)
+        self.face.create_oval(10, 8, 102, 100, fill="#172b40", outline=ring, width=3)
+        # Friendly compact doll-like avatar
+        self.face.create_oval(36, 22, 76, 68, fill="#e9b995", outline="#c58e70", width=1)
+        self.face.create_oval(33, 13, 79, 42, fill="#263344", outline="#263344")
+        self.face.create_arc(34, 14, 78, 48, start=0, extent=180, style="pieslice", fill="#263344", outline="#263344")
+        self.face.create_oval(47, 44, 51, 48, fill="#18212b", outline="")
+        self.face.create_oval(62, 44, 66, 48, fill="#18212b", outline="")
+        self.face.create_arc(49, 49, 64, 61, start=205, extent=130, style="arc", outline="#92584a", width=2)
+        self.face.create_arc(23, 64, 89, 119, start=0, extent=180, style="pieslice", fill="#4388b5", outline="#4388b5")
+        self.face.create_text(56, 116, text="OYY", fill="#eaf5ff", font=("Segoe UI", 8, "bold"))
+        if state != "ready":
+            dot = {"listening": "#55df9a", "thinking": "#f2c66d", "speaking": "#72d6ff"}[state]
+            self.face.create_oval(86, 79, 99, 92, fill=dot, outline="#f1f7ff", width=2)
 
     def show_menu(self, event):
         try:
@@ -254,7 +252,7 @@ class Oyy:
                     self.root.after(0, lambda: self.set_status("آواز سمجھنے کے لیے انٹرنیٹ درکار ہے۔"))
                     time.sleep(2)
                     continue
-                self.root.after(0, lambda h=heard: self.set_status("آپ نے کہا: " + h, "thinking"))
+                self.root.after(0, lambda h=heard: self.set_status("سنا: " + h[:42], "thinking"))
                 self.handle_voice(heard)
             except Exception as error:
                 msg = str(error)
@@ -263,15 +261,22 @@ class Oyy:
 
     def handle_voice(self, heard):
         text = clean_command(heard)
-        wake_words = ["oyy", "اوئے", "اوے", "اوی"]
+        wake_words = ["oyy", "oye", "oy", "اوئے", "اوے", "اوی", "اوئی"]
         found = next((word for word in wake_words if word in text), None)
-        if not found:
+        if found:
+            command = text.replace(found, "", 1).strip()
+            if not command:
+                self.awaiting_command_until = time.time() + 10
+                self.respond("جی، بتائیں کیا کرنا ہے؟")
+                return
+            self.awaiting_command_until = 0
+            self.process(command)
             return
-        command = text.replace(found, "", 1).strip()
-        if not command:
-            self.respond("جی، بتائیں کیا کرنا ہے؟")
-            return
-        self.process(command)
+        # Also accept the next sentence after the wake word for 10 seconds.
+        if time.time() <= self.awaiting_command_until:
+            self.awaiting_command_until = 0
+            self.process(text)
+
 
     def launch_app(self, app):
         commands = {
