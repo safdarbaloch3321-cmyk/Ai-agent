@@ -1,17 +1,18 @@
+import os
+import re
 import subprocess
 import threading
+import time
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 import webbrowser
+from pathlib import Path
 
 try:
     import speech_recognition as sr
-except ImportError:
-    sr = None
-
-try:
     import sounddevice as sd
 except ImportError:
+    sr = None
     sd = None
 
 try:
@@ -19,85 +20,254 @@ try:
 except ImportError:
     pyttsx3 = None
 
-APPS = {
+APP_ALIASES = {
     "chrome": ["chrome", "google chrome", "کروم", "گوگل کروم"],
     "edge": ["edge", "microsoft edge", "ایج"],
     "notepad": ["notepad", "نوٹ پیڈ"],
     "calculator": ["calculator", "calc", "کیلکولیٹر"],
     "paint": ["paint", "پینٹ"],
     "explorer": ["file explorer", "explorer", "فائل ایکسپلورر", "فائلیں"],
+    "settings": ["settings", "windows settings", "سیٹنگز", "ترتیبات"],
+    "control panel": ["control panel", "کنٹرول پینل"],
+    "task manager": ["task manager", "ٹاسک مینیجر"],
+    "word": ["word", "ms word", "مائیکروسافٹ ورڈ"],
+    "excel": ["excel", "ایکسِل"],
+    "vscode": ["vs code", "visual studio code", "وی ایس کوڈ"],
 }
-SITES = {"youtube": ["youtube", "یوٹیوب"], "google": ["google", "گوگل"]}
+SITES = {
+    "youtube": "https://www.youtube.com",
+    "google": "https://www.google.com",
+    "gmail": "https://mail.google.com",
+}
+BLOCKED_WORDS = [
+    "delete", "remove", "erase", "uninstall", "format", "overwrite",
+    "ڈیلیٹ", "حذف", "مٹا", "فارمیٹ", "ان انسٹال", "اوور رائٹ"
+]
 
 
-class Assistant:
+def clean_command(value):
+    value = value.strip().lower()
+    value = re.sub(r"[؟?!.،,]", " ", value)
+    return " ".join(value.split())
+
+
+class Oyy:
     def __init__(self, root):
         self.root = root
-        root.title("MY AI ASSISTANT")
-        root.geometry("660x480")
-        root.minsize(520, 400)
-        self.status = tk.StringVar(value="Ready — اپنا command لکھیں یا mic دبائیں۔")
+        self.root.title("Oyy")
+        self.root.geometry("300x230+30+160")
+        self.root.attributes("-topmost", True)
+        self.root.resizable(False, False)
+        self.root.configure(bg="#101827")
+        self.running = True
+        self.paused = False
+        self.speaking = threading.Event()
+        self.tts_lock = threading.Lock()
+        self.status = tk.StringVar(value="تیار ہوں — مجھے 'اوئے' کہہ کر بلائیں")
+        self.last_heard = tk.StringVar(value="میں آپ کی آواز سننے کے لیے تیار ہوں۔")
         self.voice = None
         if pyttsx3:
             try:
                 self.voice = pyttsx3.init()
-                self.voice.setProperty("rate", 165)
+                self.voice.setProperty("rate", 155)
+                # Prefer an installed Urdu voice if Windows provides one.
+                for item in self.voice.getProperty("voices"):
+                    label = (item.name + " " + item.id).lower()
+                    if "urdu" in label or "pak" in label:
+                        self.voice.setProperty("voice", item.id)
+                        break
             except Exception:
-                pass
+                self.voice = None
 
-        frame = ttk.Frame(root, padding=18)
-        frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text="MY AI ASSISTANT", font=("Segoe UI", 20, "bold")).pack(anchor="w")
-        ttk.Label(frame, text="Urdu / English • Windows 11").pack(anchor="w", pady=(2, 12))
-        self.chat = tk.Text(frame, height=14, wrap="word", state="disabled")
-        self.chat.pack(fill="both", expand=True, pady=(0, 10))
-        self.add_line("Agent", "السلام علیکم! آپ کیا کھولنا چاہتے ہیں؟")
+        header = tk.Frame(root, bg="#101827")
+        header.pack(fill="x", padx=12, pady=(10, 2))
+        tk.Label(header, text="OYY", fg="#8bd5ff", bg="#101827",
+                 font=("Segoe UI", 17, "bold")).pack(side="left")
+        tk.Label(header, text="URDU AI ASSISTANT", fg="#9aa9bd", bg="#101827",
+                 font=("Segoe UI", 7, "bold")).pack(side="right", pady=8)
 
-        row = ttk.Frame(frame)
-        row.pack(fill="x")
-        self.entry_var = tk.StringVar()
-        entry = ttk.Entry(row, textvariable=self.entry_var)
-        entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
-        entry.bind("<Return>", lambda _e: self.send())
-        ttk.Button(row, text="Send", command=self.send).pack(side="left")
-        ttk.Button(row, text="🎙 Speak", command=self.listen).pack(side="left", padx=(8, 0))
-        ttk.Label(frame, textvariable=self.status).pack(anchor="w", pady=(10, 0))
-        ttk.Label(frame, text="Try: Chrome kholo • YouTube kholo • Notepad kholo • Calculator kholo").pack(anchor="w", pady=(6, 0))
+        self.face = tk.Canvas(root, width=76, height=76, bg="#101827",
+                              highlightthickness=0)
+        self.face.pack(pady=(2, 3))
+        self.draw_face(False)
+        tk.Label(root, textvariable=self.status, fg="#e6f2ff", bg="#101827",
+                 font=("Segoe UI", 9), wraplength=270).pack(padx=8)
+        tk.Label(root, textvariable=self.last_heard, fg="#91a4ba", bg="#101827",
+                 font=("Segoe UI", 8), wraplength=270).pack(padx=8, pady=(4, 5))
+        controls = tk.Frame(root, bg="#101827")
+        controls.pack(pady=(1, 8))
+        self.pause_button = tk.Button(controls, text="آواز روکیں", command=self.toggle_pause,
+                                      bg="#243449", fg="white", relief="flat",
+                                      activebackground="#304b68", padx=10)
+        self.pause_button.pack(side="left", padx=4)
+        tk.Button(controls, text="بند کریں", command=self.close, bg="#542d3a",
+                  fg="white", relief="flat", padx=10).pack(side="left", padx=4)
 
-    def add_line(self, who, message):
-        self.chat.configure(state="normal")
-        self.chat.insert("end", f"{who}: {message}\n")
-        self.chat.see("end")
-        self.chat.configure(state="disabled")
+        # Allow dragging the small floating assistant around the desktop.
+        for widget in (root, header, self.face):
+            widget.bind("<ButtonPress-1>", self.drag_start)
+            widget.bind("<B1-Motion>", self.drag_move)
+
+        self.install_startup()
+        self.respond("السلام علیکم! میں اوئے ہوں۔ مجھے 'اوئے' کہہ کر اپنی بات بتائیں۔", speak=True)
+        if sr is None or sd is None:
+            self.status.set("مائیک کے پیکجز دستیاب نہیں؛ run.bat دوبارہ چلائیں۔")
+        else:
+            threading.Thread(target=self.listen_loop, daemon=True).start()
+
+    def draw_face(self, active):
+        self.face.delete("all")
+        self.face.create_oval(5, 5, 71, 71, fill="#203b59", outline="#65c8ff", width=2)
+        self.face.create_oval(20, 27, 28, 35, fill="#9ee4ff", outline="")
+        self.face.create_oval(48, 27, 56, 35, fill="#9ee4ff", outline="")
+        if active:
+            self.face.create_arc(25, 34, 52, 57, start=200, extent=140,
+                                 style="arc", outline="#9ee4ff", width=3)
+        else:
+            self.face.create_line(28, 47, 48, 47, fill="#9ee4ff", width=3)
+
+    def drag_start(self, event):
+        self._drag_x = event.x_root - self.root.winfo_x()
+        self._drag_y = event.y_root - self.root.winfo_y()
+
+    def drag_move(self, event):
+        self.root.geometry(f"+{event.x_root-self._drag_x}+{event.y_root-self._drag_y}")
+
+    def install_startup(self):
+        # Create a Startup-folder launcher; no registry changes are made.
+        try:
+            startup = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup"
+            startup.mkdir(parents=True, exist_ok=True)
+            launcher = Path(__file__).resolve()
+            vbs = startup / "Oyy.vbs"
+            escaped = str(launcher).replace('"', '""')
+            script = (
+                'Set sh = CreateObject("WScript.Shell")\n'
+                f'sh.Run "cmd /c ""{escaped}""", 0, False\n'
+            )
+            if not vbs.exists() or vbs.read_text(encoding="utf-8", errors="ignore") != script:
+                vbs.write_text(script, encoding="utf-8")
+        except Exception:
+            self.root.after(0, lambda: self.status.set("Startup خودکار سیٹ نہ ہو سکا؛ run.bat سے چلائیں۔"))
+
+    def set_status(self, message, heard=None, active=False):
+        if not self.running:
+            return
+        self.status.set(message)
+        if heard is not None:
+            self.last_heard.set(heard)
+        self.draw_face(active)
+
+    def respond(self, message, speak=True):
+        self.root.after(0, lambda m=message: self.set_status(m, active=speak))
+        if speak:
+            self.say(message)
 
     def say(self, message):
         if not self.voice:
             return
 
-        def run():
+        def worker():
+            with self.tts_lock:
+                self.speaking.set()
+                try:
+                    self.voice.say(message)
+                    self.voice.runAndWait()
+                except Exception:
+                    pass
+                finally:
+                    self.speaking.clear()
+                    if self.running:
+                        self.root.after(0, lambda: self.set_status(
+                            "سن رہا ہوں — 'اوئے' کہہ کر بلائیں۔" if not self.paused else "مائیک عارضی طور پر بند ہے۔"
+                        ))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def toggle_pause(self):
+        self.paused = not self.paused
+        self.pause_button.configure(text="آواز چلائیں" if self.paused else "آواز روکیں")
+        self.set_status("مائیک عارضی طور پر بند ہے۔" if self.paused else "سن رہا ہوں — 'اوئے' کہہ کر بلائیں۔")
+
+    def listen_loop(self):
+        recognizer = sr.Recognizer()
+        recognizer.dynamic_energy_threshold = True
+        while self.running:
+            if self.paused or self.speaking.is_set():
+                time.sleep(0.2)
+                continue
             try:
-                self.voice.say(message)
-                self.voice.runAndWait()
-            except Exception:
-                pass
+                rate = 16000
+                chunks = []
+                speech_started = False
+                quiet_chunks = 0
+                with sd.RawInputStream(samplerate=rate, blocksize=rate // 4,
+                                       dtype="int16", channels=1) as stream:
+                    while self.running and not self.paused and not self.speaking.is_set():
+                        data, overflow = stream.read(rate // 4)
+                        raw = bytes(data)
+                        # RMS energy detects speech boundaries; no audio is saved to disk.
+                        import audioop
+                        level = audioop.rms(raw, 2)
+                        if level > 450:
+                            speech_started = True
+                            quiet_chunks = 0
+                            chunks.append(raw)
+                            self.root.after(0, lambda: self.draw_face(True))
+                        elif speech_started:
+                            chunks.append(raw)
+                            quiet_chunks += 1
+                            if quiet_chunks >= 4:
+                                break
+                        if len(chunks) >= 48:
+                            break
+                if not chunks:
+                    continue
+                audio = sr.AudioData(b"".join(chunks), rate, 2)
+                try:
+                    heard = recognizer.recognize_google(audio, language="ur-PK")
+                except sr.UnknownValueError:
+                    continue
+                except sr.RequestError:
+                    self.root.after(0, lambda: self.set_status("انٹرنیٹ یا speech service دستیاب نہیں۔"))
+                    time.sleep(2)
+                    continue
+                self.root.after(0, lambda h=heard: self.set_status("آپ نے کہا: " + h, h, True))
+                self.handle_voice(heard)
+            except Exception as error:
+                msg = str(error)
+                self.root.after(0, lambda m=msg: self.set_status("مائیک کی خرابی: " + m))
+                time.sleep(2)
 
-        threading.Thread(target=run, daemon=True).start()
-
-    def send(self):
-        text = self.entry_var.get().strip()
-        if text:
-            self.entry_var.set("")
-            self.add_line("You", text)
-            self.process(text)
+    def handle_voice(self, heard):
+        text = clean_command(heard)
+        wake_words = ["oyy", "اوئے", "اوے", "اوی"]
+        found = next((word for word in wake_words if word in text), None)
+        if not found:
+            return
+        command = text.replace(found, "", 1).strip()
+        if not command:
+            self.respond("جی، بتائیں کیا کرنا ہے؟")
+            return
+        self.process(command)
 
     def process(self, raw):
-        text = " ".join(raw.lower().strip().replace("؟", "").split())
-        if any(x in text for x in ["help", "مدد", "کیا کر سکتے"]):
-            self.respond("میں Chrome، Edge، Notepad، Calculator، Paint، File Explorer، Google اور YouTube کھول سکتا ہوں۔")
+        text = clean_command(raw)
+        if any(word in text for word in BLOCKED_WORDS):
+            self.respond("معذرت، میری اجازت میں فائل ڈیلیٹ، ان انسٹال یا فارمیٹ کرنا شامل نہیں۔")
             return
-
-        for app, aliases in APPS.items():
-            if any(alias in text for alias in aliases):
+        if any(word in text for word in ["help", "مدد", "کیا کر سکتے"]):
+            self.respond("آپ کسی ایپ، فائل، فولڈر یا ویب سائٹ کا نام لے کر کہہ سکتے ہیں کہ اسے کھولو۔")
+            return
+        for site, url in SITES.items():
+            if site in text or (site == "youtube" and "یوٹیوب" in text) or (site == "google" and "گوگل" in text):
+                webbrowser.open(url)
+                self.respond(f"جی، {site} کھول رہا ہوں۔")
+                return
+        target = text
+        for phrase in ["open ", " kholo", " کھولو", " کھول دو", " کھولیں", " کھول"]:
+            target = target.replace(phrase, " ").strip()
+        for app, aliases in APP_ALIASES.items():
+            if any(alias in target for alias in aliases):
                 try:
                     commands = {
                         "chrome": ["cmd", "/c", "start", "", "chrome"],
@@ -106,60 +276,53 @@ class Assistant:
                         "calculator": ["calc.exe"],
                         "paint": ["mspaint.exe"],
                         "explorer": ["explorer.exe"],
+                        "settings": ["cmd", "/c", "start", "", "ms-settings:"],
+                        "control panel": ["control.exe"],
+                        "task manager": ["taskmgr.exe"],
+                        "word": ["cmd", "/c", "start", "", "winword"],
+                        "excel": ["cmd", "/c", "start", "", "excel"],
+                        "vscode": ["cmd", "/c", "start", "", "code"],
                     }
                     subprocess.Popen(commands[app])
-                    self.respond(f"{app} کھولنے کی کوشش کر رہا ہوں۔")
-                except Exception as error:
-                    self.respond(f"یہ app نہیں کھل سکی: {error}")
+                    self.respond("جی، " + app + " کھول رہا ہوں۔")
+                except Exception:
+                    self.respond("یہ ایپ نہیں کھل سکی۔ ممکن ہے یہ انسٹال نہ ہو۔")
                 return
-
-        for site, aliases in SITES.items():
-            if any(alias in text for alias in aliases):
-                webbrowser.open("https://www.youtube.com" if site == "youtube" else "https://www.google.com")
-                self.respond(f"{site} کھول دیا ہے۔")
-                return
-
-        self.respond("یہ command ابھی شامل نہیں۔ Supported commands کے لیے Help لکھیں۔")
-
-    def respond(self, message):
-        self.add_line("Agent", message)
-        self.say(message)
-
-    def listen(self):
-        if sr is None:
-            messagebox.showerror("Missing package", "SpeechRecognition install نہیں ہے۔ run.bat دوبارہ چلائیں۔")
+        # Open a user-specified existing file or folder path without shell execution.
+        path = os.path.expandvars(os.path.expanduser(target.strip().strip('"')))
+        if path and os.path.exists(path):
+            try:
+                os.startfile(path)
+                self.respond("جی، آپ کی فائل یا فولڈر کھول رہا ہوں۔")
+            except Exception:
+                self.respond("یہ فائل یا فولڈر نہیں کھل سکا۔")
             return
-        if sd is None:
-            messagebox.showerror("Missing package", "sounddevice install نہیں ہے۔ run.bat دوبارہ چلائیں۔")
-            return
-        threading.Thread(target=self._listen_worker, daemon=True).start()
+        # Ask Windows to find a matching installed app from its Start Apps catalogue.
+        if target:
+            try:
+                ps = (
+                    "$n=$env:OYY_APP_QUERY; "
+                    "$a=Get-StartApps | Where-Object { $_.Name -like ('*'+$n+'*') } | Select-Object -First 1; "
+                    "if ($a) { Start-Process ('shell:AppsFolder\\'+$a.AppID); exit 0 } else { exit 2 }"
+                )
+                env = os.environ.copy()
+                env["OYY_APP_QUERY"] = target
+                result = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                                        env=env, capture_output=True, timeout=12)
+                if result.returncode == 0:
+                    self.respond("جی، ونڈوز میں ملنے والی ایپ کھول رہا ہوں۔")
+                    return
+            except Exception:
+                pass
+        self.respond("مجھے یہ ایپ یا راستہ نہیں ملا۔ اس کا درست نام یا مکمل فائل پاتھ بتائیں۔")
 
-    def _listen_worker(self):
-        self.root.after(0, lambda: self.status.set("سن رہا ہوں… اب 6 seconds تک بولیں۔"))
-        try:
-            sample_rate = 16000
-            duration = 6
-            with sd.RawInputStream(
-                samplerate=sample_rate,
-                blocksize=0,
-                dtype="int16",
-                channels=1,
-            ) as stream:
-                audio_bytes, overflowed = stream.read(sample_rate * duration)
-
-            audio = sr.AudioData(bytes(audio_bytes), sample_rate, 2)
-            recognizer = sr.Recognizer()
-            heard = recognizer.recognize_google(audio, language="ur-PK")
-            self.root.after(0, lambda: self.add_line("You (voice)", heard))
-            self.root.after(0, lambda: self.process(heard))
-            self.root.after(0, lambda: self.status.set("Command complete."))
-        except Exception as error:
-            error_message = str(error)
-            self.root.after(0, lambda: self.status.set("Voice input نہیں ملا؛ دوبارہ کوشش کریں۔"))
-            self.root.after(0, lambda msg=error_message: self.add_line("System", f"Voice error: {msg}"))
+    def close(self):
+        self.running = False
+        self.root.destroy()
 
 
 if __name__ == "__main__":
-    root = tk.Tk()
-    Assistant(root)
-    root.mainloop()
+    window = tk.Tk()
+    app = Oyy(window)
+    window.protocol("WM_DELETE_WINDOW", app.close)
+    window.mainloop()
