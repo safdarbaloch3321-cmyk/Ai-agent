@@ -29,7 +29,11 @@ OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 OLLAMA_MODEL = "qwen2.5:3b"
 SYSTEM_PROMPT = (
     "You are Oyy, a helpful and professional desktop voice assistant. "
-    "Reply naturally and concisely in the language the user uses, especially Urdu or Roman Urdu. "
+    "Always answer in the same writing style as the user's latest message: "
+    "if the user writes Roman Urdu, reply in Pakistani Roman Urdu; "
+    "if the user writes Urdu script, reply in Urdu script; "
+    "if the user writes English, reply in English. Never use Hindi vocabulary or Devanagari. "
+    "Keep spoken replies concise and conversational. "
     "You can answer general questions, explain things, and have friendly conversation. "
     "Do not claim you performed computer actions unless the app confirms them. "
     "You cannot delete files, uninstall apps, format drives, overwrite existing files, "
@@ -392,33 +396,45 @@ class Oyy:
 
     def ask_local_ai(self, prompt):
         def worker():
-            self.root.after(0, lambda: self.set_status("سوچ رہا ہوں…", "thinking"))
+            self.root.after(0, lambda: self.set_status("Ollama se jawab le raha hoon…", "thinking"))
             try:
                 with self.ai_lock:
                     self.history.append({"role": "user", "content": prompt})
-                    self.history = self.history[-12:]
+                    self.history = self.history[-8:]
                     payload = {
                         "model": OLLAMA_MODEL,
                         "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + self.history,
                         "stream": False,
-                        "options": {"temperature": 0.65, "num_ctx": 2048}
+                        "keep_alive": "5m",
+                        "options": {
+                            "temperature": 0.55,
+                            "num_ctx": 1024,
+                            "num_predict": 160
+                        }
                     }
                     request = urllib.request.Request(
                         OLLAMA_URL,
-                        data=json.dumps(payload).encode("utf-8"),
+                        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                         headers={"Content-Type": "application/json"},
                         method="POST")
-                    with urllib.request.urlopen(request, timeout=90) as response:
+                    with urllib.request.urlopen(request, timeout=180) as response:
                         data = json.loads(response.read().decode("utf-8"))
                     answer = data.get("message", {}).get("content", "").strip()
                     if not answer:
-                        answer = "معذرت، مجھے اس سوال کا جواب نہیں ملا۔"
+                        answer = "Maaf kijiye, mujhe jawab nahi mila. Dobara pooch kar dekhein."
                     self.history.append({"role": "assistant", "content": answer})
                 self.respond(answer)
-            except (urllib.error.URLError, TimeoutError, OSError):
-                self.respond("مقامی AI ابھی دستیاب نہیں۔ براہ کرم Ollama چلائیں اور qwen2.5:3b ماڈل ڈاؤن لوڈ کریں۔")
-            except Exception:
-                self.respond("معذرت، جواب تیار کرتے ہوئے مسئلہ پیش آیا۔ دوبارہ کوشش کریں۔")
+            except urllib.error.HTTPError as error:
+                details = ""
+                try:
+                    details = error.read().decode("utf-8", errors="replace")[:250]
+                except Exception:
+                    pass
+                self.respond("Ollama ne error diya. CMD mein ollama list check karein. " + details, speak=True)
+            except (urllib.error.URLError, TimeoutError, OSError) as error:
+                self.respond("Ollama se connection nahi ho raha. Ollama app khol kar dobara koshish karein. " + str(error)[:120], speak=True)
+            except Exception as error:
+                self.respond("Jawab tayyar karte waqt masla hua: " + str(error)[:160], speak=True)
         threading.Thread(target=worker, daemon=True).start()
 
     def close(self):
