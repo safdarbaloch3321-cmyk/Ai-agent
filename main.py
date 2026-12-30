@@ -57,8 +57,9 @@ class Oyy:
     def __init__(self, root):
         self.root = root
         self.root.title("Oyy")
-        self.root.geometry("300x230+30+160")
+        self.root.geometry("88x96+30+160")
         self.root.attributes("-topmost", True)
+        self.root.overrideredirect(True)
         self.root.resizable(False, False)
         self.root.configure(bg="#101827")
         self.running = True
@@ -81,34 +82,24 @@ class Oyy:
             except Exception:
                 self.voice = None
 
-        header = tk.Frame(root, bg="#101827")
-        header.pack(fill="x", padx=12, pady=(10, 2))
-        tk.Label(header, text="OYY", fg="#8bd5ff", bg="#101827",
-                 font=("Segoe UI", 17, "bold")).pack(side="left")
-        tk.Label(header, text="URDU AI ASSISTANT", fg="#9aa9bd", bg="#101827",
-                 font=("Segoe UI", 7, "bold")).pack(side="right", pady=8)
-
-        self.face = tk.Canvas(root, width=76, height=76, bg="#101827",
-                              highlightthickness=0)
-        self.face.pack(pady=(2, 3))
+        # Compact, borderless human-like desktop companion. No minimize button.
+        self.face = tk.Canvas(root, width=84, height=92, bg="#101827",
+                              highlightthickness=0, cursor="hand2")
+        self.face.pack(fill="both", expand=True)
         self.draw_face(False)
-        tk.Label(root, textvariable=self.status, fg="#e6f2ff", bg="#101827",
-                 font=("Segoe UI", 9), wraplength=270).pack(padx=8)
-        tk.Label(root, textvariable=self.last_heard, fg="#91a4ba", bg="#101827",
-                 font=("Segoe UI", 8), wraplength=270).pack(padx=8, pady=(4, 5))
-        controls = tk.Frame(root, bg="#101827")
-        controls.pack(pady=(1, 8))
-        self.pause_button = tk.Button(controls, text="آواز روکیں", command=self.toggle_pause,
-                                      bg="#243449", fg="white", relief="flat",
-                                      activebackground="#304b68", padx=10)
-        self.pause_button.pack(side="left", padx=4)
-        tk.Button(controls, text="بند کریں", command=self.close, bg="#542d3a",
-                  fg="white", relief="flat", padx=10).pack(side="left", padx=4)
 
-        # Allow dragging the small floating assistant around the desktop.
-        for widget in (root, header, self.face):
+        # Right-click provides pause/resume and exit without visible window controls.
+        self.menu = tk.Menu(root, tearoff=0, bg="#203449", fg="white",
+                            activebackground="#365b7b", activeforeground="white")
+        self.menu.add_command(label="مائیک روکیں / چلائیں", command=self.toggle_pause)
+        self.menu.add_separator()
+        self.menu.add_command(label="Oyy بند کریں", command=self.close)
+
+        for widget in (root, self.face):
             widget.bind("<ButtonPress-1>", self.drag_start)
             widget.bind("<B1-Motion>", self.drag_move)
+            widget.bind("<Button-3>", self.show_menu)
+            widget.bind("<Button-2>", self.show_menu)
 
         self.install_startup()
         self.respond("السلام علیکم! میں اوئے ہوں۔ مجھے 'اوئے' کہہ کر اپنی بات بتائیں۔", speak=True)
@@ -119,14 +110,27 @@ class Oyy:
 
     def draw_face(self, active):
         self.face.delete("all")
-        self.face.create_oval(5, 5, 71, 71, fill="#203b59", outline="#65c8ff", width=2)
-        self.face.create_oval(20, 27, 28, 35, fill="#9ee4ff", outline="")
-        self.face.create_oval(48, 27, 56, 35, fill="#9ee4ff", outline="")
+        # Simple friendly human avatar: hair, face, neck and shoulders.
+        ring = "#72d6ff" if active else "#456783"
+        self.face.create_oval(5, 3, 79, 77, fill="#172b40", outline=ring, width=3)
+        self.face.create_oval(25, 13, 59, 51, fill="#e7b995", outline="")
+        self.face.create_arc(23, 8, 61, 39, start=0, extent=180,
+                             style="pieslice", fill="#273344", outline="#273344")
+        self.face.create_oval(33, 31, 37, 35, fill="#17202a", outline="")
+        self.face.create_oval(47, 31, 51, 35, fill="#17202a", outline="")
+        self.face.create_arc(35, 35, 49, 46, start=205, extent=130,
+                             style="arc", outline="#8b4d43", width=2)
+        self.face.create_rectangle(38, 48, 46, 57, fill="#d8a783", outline="")
+        self.face.create_arc(16, 48, 68, 91, start=0, extent=180,
+                             style="pieslice", fill="#397da8", outline="#397da8")
         if active:
-            self.face.create_arc(25, 34, 52, 57, start=200, extent=140,
-                                 style="arc", outline="#9ee4ff", width=3)
-        else:
-            self.face.create_line(28, 47, 48, 47, fill="#9ee4ff", width=3)
+            self.face.create_oval(67, 66, 79, 78, fill="#55df9a", outline="#d7fff0", width=2)
+
+    def show_menu(self, event):
+        try:
+            self.menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.menu.grab_release()
 
     def drag_start(self, event):
         self._drag_x = event.x_root - self.root.winfo_x()
